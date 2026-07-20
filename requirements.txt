@@ -1,0 +1,16 @@
+# EcoDrain Map - thư viện cần cài
+# Cài bằng: pip install -r requirements.txt
+
+# Backend API
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+python-multipart==0.0.9
+
+# Xử lý ảnh
+pillow==10.4.0
+opencv-python==4.10.0.84
+numpy==1.26.4
+
+# AI - model YOLO (chỉ cần khi chạy model thật, không cần cho chế độ mock)
+ultralytics==8.3.0
+onnxruntime==1.19.2

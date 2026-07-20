@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EcoDrain Map — Giám sát rác kênh & cống ngập</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🌊 EcoDrain Map</h1>
+      <div class="sub">Giám sát rác kênh & nguy cơ cống ngập</div>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <label>Bạn là ai?</label>
+      <div class="role-select">
+        <button id="btnCitizen" onclick="chooseRole('citizen')">👤 Người dân / Học sinh</button>
+        <button id="btnManager" onclick="chooseRole('manager')">🧑‍💼 Cán bộ quản lý</button>
+      </div>
+      <p class="hint">Demo phân vai trò đơn giản (không đăng nhập). Cán bộ có thêm quyền quản lý camera & đánh dấu đã dọn.</p>
+    </div>
+
+    <h2 style="margin:6px 2px">Chọn chức năng</h2>
+
+    <!-- Chức năng 1 -->
+    <a class="feature" id="lnkCamera" href="camera.html">
+      <div class="feature-ic">📹</div>
+      <div>
+        <div class="feature-title">Giám sát camera (tự động)</div>
+        <div class="feature-desc">Camera gần cống/kênh tự phân tích liên tục: nhiều rác? cống tắc? nguy cơ ngập? → tự chấm đỏ lên bản đồ để đội đi dọn.</div>
+      </div>
+    </a>
+
+    <!-- Chức năng 2 -->
+    <a class="feature" id="lnkReport" href="report.html">
+      <div class="feature-ic">📷</div>
+      <div>
+        <div class="feature-title">Chụp ảnh để báo cáo</div>
+        <div class="feature-desc">Người dân chụp ảnh kênh/cống + lấy GPS → AI phân tích rác & mức tắc → gửi lên bản đồ.</div>
+      </div>
+    </a>
+
+    <!-- Bản đồ -->
+    <a class="feature" id="lnkMap" href="map.html">
+      <div class="feature-ic">🗺️</div>
+      <div>
+        <div class="feature-title">Xem bản đồ giám sát</div>
+        <div class="feature-desc">Heatmap vùng nhiều rác + marker cống/camera theo mức nguy cơ (🟢🟡🔴).</div>
+      </div>
+    </a>
+  </div>
+
+  <script src="app.js"></script>
+  <script>
+    function chooseRole(r) {
+      setRole(r);
+      document.getElementById("btnCitizen").classList.toggle("active", r === "citizen");
+      document.getElementById("btnManager").classList.toggle("active", r === "manager");
+      // gắn vai trò vào mọi link để giữ quyền khi chuyển trang
+      for (const id of ["lnkCamera", "lnkReport", "lnkMap"]) {
+        const base = document.getElementById(id).getAttribute("href").split("?")[0];
+        document.getElementById(id).href = base + "?role=" + r;
+      }
+    }
+    chooseRole(getRole());
+  </script>
+</body>
+</html>

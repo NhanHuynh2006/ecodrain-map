@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EcoDrain Map — Giám sát camera</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>📹 Giám sát camera</h1>
+      <div class="sub" id="roleTag"></div>
+    </div>
+    <nav>
+      <a id="homeLink" href="index.html">🏠 Trang chủ</a>
+      <a id="mapLink" href="map.html" style="margin-left:8px">🗺️ Bản đồ</a>
+    </nav>
+  </header>
+
+  <div class="container" style="max-width:980px">
+
+    <!-- Thêm camera (chỉ manager) -->
+    <div class="card hidden" id="addCard">
+      <h3 style="margin-top:0">➕ Thêm camera giám sát</h3>
+      <div class="form-row"><label>Tên camera</label><input id="cName" placeholder="VD: Camera cống Nguyễn Huệ" /></div>
+      <div class="form-row">
+        <label>Loại nguồn</label>
+        <select id="cType" onchange="toggleUrl()">
+          <option value="demo">Demo (mô phỏng — chạy được ngay)</option>
+          <option value="snapshot">Snapshot (link ảnh camera thật)</option>
+        </select>
+      </div>
+      <div class="form-row hidden" id="urlRow">
+        <label>Link ảnh snapshot (URL)</label>
+        <input id="cUrl" placeholder="https://.../camera.jpg" />
+        <p class="hint">Dán URL ảnh JPG camera công khai (vd camera giao thông). Backend sẽ tự tải ảnh mới mỗi chu kỳ.</p>
+      </div>
+      <div class="form-row"><label>Vị trí (bấm lên bản đồ để chọn)</label><div id="pickMap" style="height:220px;border-radius:8px"></div></div>
+      <div class="result-row">
+        <div class="stat"><div class="num" id="cLat" style="font-size:16px">—</div><div class="lbl">Vĩ độ</div></div>
+        <div class="stat"><div class="num" id="cLng" style="font-size:16px">—</div><div class="lbl">Kinh độ</div></div>
+      </div>
+      <button class="btn" onclick="addCamera()">➕ Thêm camera</button>
+      <p id="addMsg" class="error"></p>
+    </div>
+
+    <div class="card" id="viewerNote" style="display:none">
+      <p class="hint">Bạn đang xem với vai trò người dân — chỉ theo dõi. Đăng nhập vai trò cán bộ để thêm/xoá camera.</p>
+    </div>
+
+    <h3>Danh sách camera (tự cập nhật mỗi <span id="ivl">?</span> giây)</h3>
+    <div class="cam-grid" id="camGrid"></div>
+    <p id="emptyMsg" class="hint"></p>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js"></script>
+  <script>
+    const RISK_LABEL = {
+      high:   { t: "🔴 Nguy cơ ngập CAO", c: "high" },
+      medium: { t: "🟡 Nguy cơ TRUNG BÌNH", c: "medium" },
+      low:    { t: "🟢 Bình thường", c: "low" },
+    };
+    let pickMap, pickMarker, picked = null;
+
+    // Nav giữ vai trò
+    document.getElementById("homeLink").href = "index.html?role=" + getRole();
+    document.getElementById("mapLink").href = "map.html?role=" + getRole();
+    document.getElementById("roleTag").textContent = isManager() ? "Vai trò: Cán bộ quản lý" : "Vai trò: Người dân (chỉ xem)";
+
+    if (isManager()) {
+      document.getElementById("addCard").classList.remove("hidden");
+      initPickMap();
+    } else {
+      document.getElementById("viewerNote").style.display = "block";
+    }
+
+    function toggleUrl() {
+      document.getElementById("urlRow").classList.toggle("hidden", document.getElementById("cType").value !== "snapshot");
+    }
+
+    function initPickMap() {
+      pickMap = L.map("pickMap").setView([10.7769, 106.7009], 12);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "© OpenStreetMap" }).addTo(pickMap);
+      pickMap.on("click", (e) => {
+        picked = e.latlng;
+        if (pickMarker) pickMarker.setLatLng(e.latlng); else pickMarker = L.marker(e.latlng).addTo(pickMap);
+        document.getElementById("cLat").textContent = e.latlng.lat.toFixed(5);
+        document.getElementById("cLng").textContent = e.latlng.lng.toFixed(5);
+      });
+      setTimeout(() => pickMap.invalidateSize(), 200);
+    }
+
+    async function addCamera() {
+      const name = document.getElementById("cName").value.trim();
+      const type = document.getElementById("cType").value;
+      const url = document.getElementById("cUrl").value.trim();
+      const msg = document.getElementById("addMsg"); msg.textContent = "";
+      if (!name) return msg.textContent = "Nhập tên camera.";
+      if (!picked) return msg.textContent = "Bấm lên bản đồ để chọn vị trí camera.";
+      if (type === "snapshot" && !url) return msg.textContent = "Camera snapshot cần link ảnh.";
+      try {
+        await apiSend("/camera", "POST", {
+          name, latitude: picked.lat, longitude: picked.lng,
+          source_type: type, source_url: type === "snapshot" ? url : null,
+          reporter_role: getRole(),
+        });
+        document.getElementById("cName").value = "";
+        msg.style.color = "green"; msg.textContent = "✅ Đã thêm camera. Đang phân tích khung hình đầu tiên…";
+        setTimeout(() => { msg.textContent = ""; msg.style.color = ""; }, 3000);
+        loadCameras();
+      } catch (err) { msg.textContent = "Lỗi: " + err.message; }
+    }
+
+    async function delCamera(id) {
+      if (!confirm("Xoá camera này?")) return;
+      try { await apiSend(`/camera/${id}?reporter_role=${getRole()}`, "DELETE", {}); loadCameras(); }
+      catch (err) { alert("Lỗi xoá: " + err.message); }
+    }
+
+    async function checkNow(id) {
+      try { await apiSend(`/camera/${id}/check`, "POST", { reporter_role: getRole() }); loadCameras(); }
+      catch (err) { alert("Lỗi: " + err.message); }
+    }
+
+    async function loadCameras() {
+      let cams;
+      try { cams = await apiGet("/cameras"); }
+      catch (err) { document.getElementById("emptyMsg").textContent = "Không tải được camera: " + err.message; return; }
+      const grid = document.getElementById("camGrid");
+      document.getElementById("emptyMsg").textContent = cams.length ? "" : "Chưa có camera nào.";
+      grid.innerHTML = cams.map(renderCam).join("");
+    }
+
+    function renderCam(c) {
+      const risk = RISK_LABEL[c.last_flood_risk] || { t: "⏳ Chưa có dữ liệu", c: "low" };
+      const img = c.last_image_path ? `${API}/${c.last_image_path}?t=${Date.now()}` : "";
+      const clog = c.last_clog_level ? (CLOG_LABEL[c.last_clog_level]?.text || c.last_clog_level) : "không thấy cống";
+      const checked = c.last_checked ? new Date(c.last_checked).toLocaleTimeString("vi-VN") : "—";
+      const err = c.last_error ? `<div class="error" style="font-size:12px">${c.last_error}</div>` : "";
+      const mgr = isManager() ? `
+        <button class="btn secondary" style="padding:8px;font-size:14px" onclick="checkNow(${c.id})">🔄 Phân tích ngay</button>
+        <button class="btn gray" style="padding:8px;font-size:14px" onclick="delCamera(${c.id})">🗑️ Xoá</button>` : "";
+      return `<div class="cam-card">
+        ${img ? `<img src="${img}" alt="cam" />` : `<div style="height:160px;display:flex;align-items:center;justify-content:center;color:#889">Chưa có ảnh</div>`}
+        <div class="cam-body">
+          <h4>${c.name} <span class="hint">(${c.source_type})</span></h4>
+          <span class="risk ${risk.c}">${risk.t}</span>
+          <div class="cam-meta">🗑️ Rác: <b>${c.last_trash_count ?? 0}</b> · Cống: ${clog} · che ${c.last_coverage_pct ?? 0}%</div>
+          <div class="cam-meta">⏱️ Cập nhật: ${checked}</div>
+          ${err}
+          ${mgr}
+        </div>
+      </div>`;
+    }
+
+    // Hiển thị chu kỳ & tự refresh
+    document.getElementById("ivl").textContent = "8";
+    loadCameras();
+    setInterval(loadCameras, 8000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EcoDrain Map — Giám sát rác kênh & cống ngập (AI chạy trong trình duyệt)</title>
+  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🌊 EcoDrain Map</h1>
+      <div class="sub">Giám sát rác kênh & nguy cơ cống ngập — AI chạy ngay trong trình duyệt</div>
+    </div>
+    <div class="role-mini">
+      <span>Vai trò:</span>
+      <button id="rCitizen" onclick="setRoleUI('citizen')">👤 Người dân</button>
+      <button id="rManager" onclick="setRoleUI('manager')">🧑‍💼 Cán bộ</button>
+    </div>
+  </header>
+
+  <!-- Thanh trạng thái tải model -->
+  <div id="loadBar" class="loadbar">⏳ Đang tải model AI (~37MB) vào trình duyệt, chờ chút…</div>
+
+  <!-- Tab -->
+  <nav class="tabs">
+    <button class="tab active" data-tab="map" onclick="showTab('map')">🗺️ Bản đồ</button>
+    <button class="tab" data-tab="camera" onclick="showTab('camera')">📹 Giám sát camera</button>
+    <button class="tab" data-tab="report" onclick="showTab('report')">📷 Báo cáo bằng ảnh</button>
+  </nav>
+
+  <!-- ===== TAB BẢN ĐỒ ===== -->
+  <section id="tab-map" class="tabpage">
+    <div class="controls">
+      <label><input type="checkbox" id="chkHeat" checked onchange="renderMap()" /> 🔥 Heatmap rác</label>
+      <label><input type="checkbox" id="chkDrain" checked onchange="renderMap()" /> 📍 Điểm báo cáo</label>
+      <label><input type="checkbox" id="chkCam" checked onchange="renderMap()" /> 📹 Camera</label>
+      <span class="legend">
+        <b>Chú thích:</b> 📹 Camera tự động · 📍 Người dân báo cáo · 🔥 Vùng nhiều rác |
+        <span class="dot" style="background:#2e9e5b"></span>an toàn
+        <span class="dot" style="background:#f5b301"></span>cảnh báo
+        <span class="dot" style="background:#e03131"></span>nguy cơ cao
+      </span>
+    </div>
+    <div id="map"></div>
+  </section>
+
+  <!-- ===== TAB CAMERA ===== -->
+  <section id="tab-camera" class="tabpage hidden">
+    <div class="container" style="max-width:1000px">
+      <div class="card" id="camAddCard">
+        <h3 style="margin-top:0">➕ Thêm camera giám sát (cán bộ)</h3>
+        <div class="form-row"><label>Tên camera</label><input id="cName" placeholder="VD: Camera cống Nguyễn Huệ" /></div>
+        <div class="form-row">
+          <label>Loại nguồn</label>
+          <select id="cType" onchange="toggleUrlRow()">
+            <option value="demo">Demo (ảnh kênh thật, chạy ngay)</option>
+            <option value="snapshot">Snapshot (link ảnh camera thật — cần cho phép CORS)</option>
+          </select>
+        </div>
+        <div class="form-row hidden" id="urlRow">
+          <label>Link ảnh snapshot</label><input id="cUrl" placeholder="https://.../camera.jpg" />
+          <p class="hint">Nhiều camera công khai chặn CORS nên có thể không tải được trong trình duyệt; khi đó dùng loại Demo.</p>
+        </div>
+        <div class="form-row"><label>Vị trí (bấm lên bản đồ nhỏ)</label><div id="pickMap" style="height:200px;border-radius:8px"></div></div>
+        <button class="btn" onclick="addCamera()">➕ Thêm camera</button>
+        <p id="camMsg" class="hint"></p>
+      </div>
+      <div class="card" id="camViewerNote" style="display:none"><p class="hint">Vai trò người dân — chỉ theo dõi camera.</p></div>
+      <h3>Camera đang giám sát <span class="hint">(tự phân tích mỗi ~12 giây)</span></h3>
+      <div class="cam-grid" id="camGrid"></div>
+    </div>
+  </section>
+
+  <!-- ===== TAB BÁO CÁO ===== -->
+  <section id="tab-report" class="tabpage hidden">
+    <div class="container">
+      <div class="card">
+        <label>📷 Ảnh kênh / cống</label>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <button class="btn secondary" style="flex:1;margin-top:0" onclick="startCamera()">📸 Chụp bằng camera</button>
+          <label class="btn gray" style="flex:1;margin-top:0;cursor:pointer;line-height:1.2">🖼️ Chọn ảnh có sẵn
+            <input type="file" id="fileInput" accept="image/*" capture="environment" style="display:none" />
+          </label>
+        </div>
+        <div id="camArea" class="hidden" style="margin-top:12px">
+          <video id="camVideo" autoplay playsinline muted style="width:100%;border-radius:12px;background:#000"></video>
+          <div style="display:flex;gap:10px">
+            <button class="btn" style="flex:2" onclick="snapPhoto()">📸 Chụp</button>
+            <button class="btn gray" style="flex:1" onclick="stopCamera()">Hủy</button>
+          </div>
+        </div>
+        <img id="preview" class="preview-img" alt="" />
+      </div>
+      <div class="card">
+        <label>📍 Vị trí</label>
+        <div id="gpsBox" class="gps-box">Đang chờ vị trí…</div>
+        <button class="btn secondary" onclick="requestGps()">🎯 Lấy lại GPS</button>
+        <p class="hint">Từ chối GPS thì bấm lên bản đồ nhỏ để ghim tay.</p>
+        <div id="pinMap" class="hidden" style="height:200px;border-radius:8px;margin-top:8px"></div>
+      </div>
+      <button class="btn" id="submitBtn" onclick="submitReport()" disabled>📨 Phân tích & gửi lên bản đồ</button>
+      <p id="repMsg" class="error"></p>
+      <div class="card hidden" id="resultCard">
+        <h3>Kết quả AI</h3>
+        <div class="result-flex">
+          <img id="resultImg" class="result-img" alt="" />
+          <div class="result-info">
+            <div class="result-row">
+              <div class="stat"><div class="num" id="rTrash">0</div><div class="lbl">Số rác phát hiện</div></div>
+            </div>
+            <div id="clogResult"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/ort.min.js"></script>
+  <script src="demo-images.js?v=3"></script>
+  <script src="app.js?v=8"></script>
+</body>
+</html>

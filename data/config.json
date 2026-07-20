@@ -1,0 +1,8 @@
+{
+  "model_path": "backend/model/best.onnx",
+  "confidence_threshold": 0.4,
+  "clog_thresholds": { "partial": 20, "blocked": 60 },
+  "class_names": ["floating_trash", "drain", "trash_pile"],
+  "around_drain_radius_px": 60,
+  "mock_mode_if_no_model": true
+}

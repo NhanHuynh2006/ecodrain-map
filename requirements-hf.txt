@@ -1,0 +1,9 @@
+# Thư viện cho Hugging Face Spaces - CHẠY MODEL AI THẬT (best.onnx)
+# PyTorch bản CPU được cài riêng trong Dockerfile (nhẹ). Ở đây chỉ phần còn lại.
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+python-multipart==0.0.9
+pillow==10.4.0
+numpy==1.26.4
+onnxruntime==1.19.2
+ultralytics==8.4.8

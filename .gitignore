@@ -1,0 +1,27 @@
+# === Dữ liệu nặng (không đẩy lên GitHub) ===
+# dataset gốc tải từ Roboflow (vài GB)
+data/raw/
+# dataset đã gộp (sinh lại được bằng build script)
+data/merged/
+# file nén dataset (1.6GB)
+*.zip
+
+# === Kết quả train nặng (biểu đồ đã copy sang training/results_v4/) ===
+training/runs/
+
+# === Model weights .pt (không cần để chạy web; chỉ giữ .onnx) ===
+*.pt
+
+# === File tạm của backend ===
+backend/uploads/*.jpg
+backend/reports.db
+
+# === Python / hệ thống ===
+__pycache__/
+*.pyc
+.DS_Store
+.ipynb_checkpoints/
+*.log
+
+# thư mục val tạm của ultralytics ở gốc
+/runs/

@@ -1,0 +1,9 @@
+# Không đưa dữ liệu tạm / dataset nặng lên Space
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/reports.db
+**/__pycache__/
+data/raw/
+data/merged/
+*.pt
+training/

@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EcoDrain Map — Bản đồ giám sát</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🗺️ EcoDrain Map — Giám sát</h1>
+      <div class="sub" id="roleTag"></div>
+    </div>
+    <nav>
+      <a id="homeLink" href="index.html">🏠 Trang chủ</a>
+      <a id="reportLink" href="report.html" style="margin-left:8px">📷 Báo cáo mới</a>
+    </nav>
+  </header>
+
+  <!-- Thanh điều khiển: bật/tắt lớp + bộ lọc -->
+  <div class="controls">
+    <label><input type="checkbox" id="chkHeat" checked onchange="renderLayers()" /> 🔥 Lớp heatmap rác</label>
+    <label><input type="checkbox" id="chkDrain" checked onchange="renderLayers()" /> 📍 Lớp cống (báo cáo)</label>
+    <label><input type="checkbox" id="chkCam" checked onchange="renderLayers()" /> 📹 Lớp camera</label>
+    <label>Lọc:
+      <select id="filterSel" onchange="loadData()">
+        <option value="all">Tất cả</option>
+        <option value="pending">Chỉ điểm chưa dọn</option>
+        <option value="blocked">Chỉ cống tắc nặng</option>
+      </select>
+    </label>
+    <span class="legend">
+      <b>Chú thích:</b>
+      📹 Camera giám sát tự động &nbsp;·&nbsp;
+      📍 Điểm người dân báo cáo &nbsp;·&nbsp;
+      🔥 Vùng nhiều rác (heatmap) &nbsp;|&nbsp;
+      Màu: <span class="dot" style="background:#2e9e5b"></span>an toàn
+      <span class="dot" style="background:#f5b301"></span>cảnh báo
+      <span class="dot" style="background:#e03131"></span>nguy cơ cao
+    </span>
+  </div>
+
+  <div class="map-wrap">
+    <div id="map"></div>
+    <!-- Bảng điều phối: chỉ hiện với manager -->
+    <div class="sidebar hidden" id="sidebar">
+      <div class="stat-row" id="statRow"></div>
+      <h3 style="margin:6px 0">🚑 Điểm cần xử lý</h3>
+      <div id="taskList"></div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+  <script src="app.js"></script>
+  <script>
+    let map, heatLayer, drainLayer, camLayer;
+    let allReports = [];
+    let allCameras = [];
+    const RISK_COLOR = { high: "#e03131", medium: "#f5b301", low: "#2e9e5b" };
+
+    // ---- Khởi tạo bản đồ ----
+    function initMap() {
+      map = L.map("map").setView([10.7769, 106.7009], 12); // mặc định TP.HCM
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        { attribution: "© OpenStreetMap", maxZoom: 19 }).addTo(map);
+      drainLayer = L.layerGroup().addTo(map);
+      camLayer = L.layerGroup().addTo(map);
+      heatLayer = L.heatLayer([], { radius: 30, blur: 20, maxZoom: 15 }).addTo(map);
+    }
+
+    // Icon camera (vuông + emoji) màu theo nguy cơ ngập
+    function camIcon(risk) {
+      const color = RISK_COLOR[risk] || "#6b7a75";
+      return L.divIcon({
+        className: "",
+        html: `<div style="background:${color};width:26px;height:26px;border-radius:6px;
+                border:3px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.5);
+                display:flex;align-items:center;justify-content:center;font-size:14px">📹</div>`,
+        iconSize: [26, 26], iconAnchor: [13, 13],
+      });
+    }
+
+    // ---- Màu marker theo mức tắc ----
+    function drainIcon(level) {
+      const color = level === "blocked" ? "#e03131" : level === "partial" ? "#f5b301" : "#2e9e5b";
+      return L.divIcon({
+        className: "",
+        html: `<div style="background:${color};width:22px;height:22px;border-radius:50%;
+                border:3px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.5)"></div>`,
+        iconSize: [22, 22], iconAnchor: [11, 11],
+      });
+    }
+
+    // ---- Tải dữ liệu từ backend ----
+    async function loadData() {
+      const f = document.getElementById("filterSel").value;
+      let path = "/reports";
+      if (f === "pending") path += "?status=pending";
+      else if (f === "blocked") path += "?clog_level=blocked";
+      try {
+        allReports = await apiGet(path);
+        allCameras = await apiGet("/cameras");
+        const heat = await apiGet("/heatmap");
+        window._heatPoints = heat.points || [];
+        renderLayers();
+        fitToData();
+        if (isManager()) { renderSidebar(); loadStats(); }
+      } catch (err) {
+        alert("Không tải được dữ liệu bản đồ: " + err.message + "\nKiểm tra backend có đang chạy không.");
+      }
+    }
+
+    // ---- Vẽ 2 lớp theo checkbox ----
+    function renderLayers() {
+      // Lớp marker cống
+      drainLayer.clearLayers();
+      if (document.getElementById("chkDrain").checked) {
+        allReports.filter(r => r.has_drain && r.clog_level).forEach(addDrainMarker);
+      }
+      // Lớp camera giám sát
+      camLayer.clearLayers();
+      if (document.getElementById("chkCam").checked) {
+        allCameras.forEach(addCamMarker);
+      }
+      // Lớp heatmap rác
+      const pts = (window._heatPoints || []).filter(p => p[2] > 0);
+      heatLayer.setLatLngs(document.getElementById("chkHeat").checked ? pts : []);
+    }
+
+    function addCamMarker(c) {
+      const m = L.marker([c.latitude, c.longitude], { icon: camIcon(c.last_flood_risk) });
+      const img = c.last_image_path ? `${API}/${c.last_image_path}?t=${Date.now()}` : "";
+      const riskTxt = { high: "🔴 Nguy cơ ngập CAO", medium: "🟡 Trung bình", low: "🟢 Bình thường" }[c.last_flood_risk] || "⏳ chưa có dữ liệu";
+      const clog = c.last_clog_level ? (CLOG_LABEL[c.last_clog_level]?.text || c.last_clog_level) : "không thấy cống";
+      const checked = c.last_checked ? new Date(c.last_checked).toLocaleString("vi-VN") : "—";
+      m.bindPopup(`
+        <div style="max-width:220px">
+          <p><b>📹 ${c.name}</b> <span class="hint">(${c.source_type})</span></p>
+          ${img ? `<img class="popup-img" src="${img}" />` : ""}
+          <p><b>Nguy cơ ngập:</b> ${riskTxt}</p>
+          <p><b>Rác:</b> ${c.last_trash_count ?? 0} · <b>Cống:</b> ${clog} (che ${c.last_coverage_pct ?? 0}%)</p>
+          <p><b>Cập nhật:</b> ${checked}</p>
+        </div>`);
+      camLayer.addLayer(m);
+    }
+
+    function addDrainMarker(r) {
+      const label = CLOG_LABEL[r.clog_level];
+      const m = L.marker([r.latitude, r.longitude], { icon: drainIcon(r.clog_level) });
+      const imgUrl = r.image_path ? (API + "/" + r.image_path) : "";
+      let cleanBtn = "";
+      if (isManager() && r.status !== "cleaned") {
+        cleanBtn = `<button class="btn" style="padding:8px;margin-top:6px" onclick="markCleaned(${r.id})">✅ Đánh dấu đã dọn</button>`;
+      }
+      const statusTxt = r.status === "cleaned" ? "✅ Đã dọn" : "⏳ Chưa dọn";
+      m.bindPopup(`
+        <div style="max-width:220px">
+          ${imgUrl ? `<img class="popup-img" src="${imgUrl}" />` : ""}
+          <p><b>Mức tắc:</b> <span class="badge ${label.cls}">${label.text}</span></p>
+          <p><b>Rác che:</b> ${r.coverage_pct}% miệng cống</p>
+          <p><b>Thời gian:</b> ${new Date(r.timestamp).toLocaleString("vi-VN")}</p>
+          <p><b>Trạng thái:</b> ${statusTxt}</p>
+          ${cleanBtn}
+        </div>`);
+      drainLayer.addLayer(m);
+    }
+
+    // ---- Căn bản đồ về vùng có dữ liệu ----
+    function fitToData() {
+      const pts = allReports.map(r => [r.latitude, r.longitude])
+        .concat(allCameras.map(c => [c.latitude, c.longitude]));
+      if (pts.length && !window._fitted) { map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 }); window._fitted = true; }
+    }
+
+    // ---- Manager: đánh dấu đã dọn ----
+    async function markCleaned(id) {
+      try {
+        await apiSend(`/report/${id}/clean`, "PATCH", { reporter_role: getRole() });
+        map.closePopup();
+        loadData(); // tải lại để cập nhật marker + bảng
+      } catch (err) {
+        alert("Không thể đánh dấu: " + err.message);
+      }
+    }
+
+    // ---- Manager: bảng điều phối (sắp theo nguy cơ) ----
+    function renderSidebar() {
+      const rank = { blocked: 0, partial: 1, clear: 2 };
+      const list = allReports
+        .filter(r => r.has_drain && r.clog_level && r.status !== "cleaned")
+        .sort((a, b) => (rank[a.clog_level] - rank[b.clog_level]) || (b.coverage_pct - a.coverage_pct));
+      const box = document.getElementById("taskList");
+      if (!list.length) { box.innerHTML = '<p class="hint">Không còn điểm nào cần xử lý 🎉</p>'; return; }
+      box.innerHTML = list.map(r => {
+        const label = CLOG_LABEL[r.clog_level];
+        return `<div class="task-item ${r.clog_level}">
+          <b>${label.text}</b> — che ${r.coverage_pct}%<br/>
+          <span class="hint">${new Date(r.timestamp).toLocaleString("vi-VN")}</span><br/>
+          <span class="hint">${r.latitude.toFixed(5)}, ${r.longitude.toFixed(5)}</span>
+          <button class="btn" onclick="flyTo(${r.latitude},${r.longitude})">🔍 Xem trên bản đồ</button>
+          <button class="btn gray" onclick="markCleaned(${r.id})">✅ Đã dọn</button>
+        </div>`;
+      }).join("");
+    }
+
+    function flyTo(lat, lng) { map.setView([lat, lng], 17); }
+
+    // ---- Manager: thống kê ----
+    async function loadStats() {
+      try {
+        const s = await apiGet("/stats");
+        document.getElementById("statRow").innerHTML = `
+          <div class="stat"><div class="num">${s.total_reports}</div><div class="lbl">Tổng điểm</div></div>
+          <div class="stat"><div class="num" style="color:#e03131">${s.high_risk_drains}</div><div class="lbl">Tắc nặng</div></div>
+          <div class="stat"><div class="num">${s.pending}</div><div class="lbl">Chưa dọn</div></div>`;
+      } catch (e) { /* bỏ qua */ }
+    }
+
+    // ---- Khởi động ----
+    // Giữ vai trò khi qua lại giữa các trang
+    document.getElementById("homeLink").href = "index.html?role=" + getRole();
+    document.getElementById("reportLink").href = "report.html?role=" + getRole();
+    document.getElementById("roleTag").textContent =
+      isManager() ? "Vai trò: Cán bộ quản lý" : "Vai trò: Người dân (chỉ xem)";
+    if (isManager()) document.getElementById("sidebar").classList.remove("hidden");
+
+    initMap();
+    loadData();
+    // Tự làm mới để thấy camera cập nhật (giám sát trực tiếp)
+    setInterval(loadData, 10000);
+  </script>
+</body>
+</html>

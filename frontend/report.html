@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>EcoDrain Map — Báo cáo rác kênh & cống</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- Leaflet cho bản đồ ghim tay (fallback khi không có GPS) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🌊 EcoDrain Map</h1>
+      <div class="sub">Báo cáo rác kênh & cống nghẹt</div>
+    </div>
+    <nav>
+      <a id="homeLink" href="index.html">🏠 Trang chủ</a>
+      <a id="mapLink" href="map.html" style="margin-left:8px">🗺️ Xem bản đồ</a>
+    </nav>
+  </header>
+
+  <div class="container">
+
+    <!-- BƯỚC 0: chọn vai trò -->
+    <div class="card" id="roleCard">
+      <label>Bạn là ai?</label>
+      <div class="role-select">
+        <button id="btnCitizen" onclick="chooseRole('citizen')">👤 Người dân / Học sinh</button>
+        <button id="btnManager" onclick="chooseRole('manager')">🧑‍💼 Cán bộ quản lý</button>
+      </div>
+      <p class="hint">Đây là bản demo nên phân vai trò đơn giản (không đăng nhập).
+        Triển khai thật cần tài khoản & xác thực.</p>
+    </div>
+
+    <!-- BƯỚC 1: chụp ảnh -->
+    <div class="card">
+      <label>📷 Chụp ảnh kênh / cống</label>
+      <input type="file" id="fileInput" accept="image/*" capture="environment" />
+      <img id="preview" class="preview-img" alt="Ảnh xem trước" />
+    </div>
+
+    <!-- BƯỚC 2: vị trí GPS -->
+    <div class="card">
+      <label>📍 Vị trí</label>
+      <div id="gpsBox" class="gps-box">Đang chờ lấy vị trí…</div>
+      <button class="btn secondary" onclick="requestGps()">🎯 Lấy lại vị trí GPS</button>
+      <p class="hint">Nếu trình duyệt từ chối GPS, bạn có thể ghim tay trên bản đồ nhỏ dưới đây.</p>
+      <div id="pinMap" class="hidden"></div>
+    </div>
+
+    <!-- BƯỚC 3: gửi -->
+    <button class="btn" id="submitBtn" onclick="submitReport()" disabled>📨 Gửi báo cáo</button>
+    <p id="msg" class="error"></p>
+
+    <!-- KẾT QUẢ -->
+    <div class="card hidden" id="resultCard">
+      <h3>Kết quả phân tích AI</h3>
+      <img id="resultImg" class="preview-img" style="display:block" alt="Ảnh có nhận diện" />
+      <div class="result-row">
+        <div class="stat"><div class="num" id="rFloat">0</div><div class="lbl">Rác nổi</div></div>
+        <div class="stat"><div class="num" id="rPile">0</div><div class="lbl">Đống rác</div></div>
+      </div>
+      <div id="clogResult"></div>
+      <p id="mockNote" class="hint"></p>
+    </div>
+
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <!-- exifr: thử đọc GPS nhúng trong ảnh (phụ trợ) -->
+  <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/full.umd.js"></script>
+  <script src="app.js"></script>
+  <script>
+    // ---- Trạng thái trong bộ nhớ (không dùng localStorage) ----
+    let imageBase64 = null;
+    let coords = null;      // { lat, lng, source }
+    let pinMap = null, pinMarker = null;
+
+    // ---- Chọn vai trò ----
+    function chooseRole(r) {
+      setRole(r);
+      document.getElementById("btnCitizen").classList.toggle("active", r === "citizen");
+      document.getElementById("btnManager").classList.toggle("active", r === "manager");
+      // Chuyển vai trò sang các link để giữ quyền
+      document.getElementById("mapLink").href = "map.html?role=" + r;
+      document.getElementById("homeLink").href = "index.html?role=" + r;
+    }
+    // Áp dụng vai trò nếu đã có trên URL
+    if (getRole()) chooseRole(getRole());
+    else chooseRole("citizen");
+
+    // ---- Cập nhật nút gửi ----
+    function refreshSubmit() {
+      document.getElementById("submitBtn").disabled = !(imageBase64 && coords);
+    }
+
+    // ---- Chọn ảnh ----
+    document.getElementById("fileInput").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        imageBase64 = await fileToBase64(file);
+        const img = document.getElementById("preview");
+        img.src = imageBase64;
+        img.style.display = "block";
+        // Phụ trợ: thử đọc GPS từ EXIF ảnh nếu chưa có toạ độ GPS trình duyệt
+        if (!coords || coords.source !== "gps") tryExifGps(file);
+        refreshSubmit();
+      } catch (err) {
+        showMsg(err.message);
+      }
+    });
+
+    // ---- Lấy GPS trình duyệt (cách chính, đáng tin nhất) ----
+    function requestGps() {
+      const box = document.getElementById("gpsBox");
+      if (!navigator.geolocation) { box.innerHTML = '<span class="gps-warn">Trình duyệt không hỗ trợ GPS.</span>'; showPinMap(); return; }
+      box.textContent = "Đang lấy vị trí GPS…";
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          coords = { lat: pos.coords.latitude, lng: pos.coords.longitude, source: "gps" };
+          box.innerHTML = `<span class="gps-ok">✅ Đã lấy GPS: ${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}</span>`;
+          refreshSubmit();
+        },
+        (err) => {
+          let m = "Không lấy được vị trí.";
+          if (err.code === 1) m = "Bạn đã từ chối quyền vị trí. Hãy ghim tay trên bản đồ dưới đây.";
+          else if (err.code === 3) m = "Lấy vị trí quá lâu. Thử lại hoặc ghim tay.";
+          box.innerHTML = `<span class="gps-warn">⚠️ ${m}</span>`;
+          showPinMap();
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+
+    // ---- Phụ trợ: đọc GPS nhúng trong ảnh ----
+    async function tryExifGps(file) {
+      try {
+        const gps = await exifr.gps(file);
+        if (gps && gps.latitude && !coords) {
+          coords = { lat: gps.latitude, lng: gps.longitude, source: "exif" };
+          document.getElementById("gpsBox").innerHTML =
+            `<span class="gps-ok">✅ Lấy vị trí từ ảnh (EXIF): ${gps.latitude.toFixed(6)}, ${gps.longitude.toFixed(6)}</span>`;
+          refreshSubmit();
+        }
+      } catch (e) { /* ảnh không có EXIF GPS -> bỏ qua */ }
+    }
+
+    // ---- Fallback: ghim tay trên bản đồ nhỏ ----
+    function showPinMap() {
+      const el = document.getElementById("pinMap");
+      el.classList.remove("hidden");
+      if (pinMap) return;
+      // Mặc định căn về TP.HCM; người dùng bấm để ghim
+      pinMap = L.map("pinMap").setView([10.7769, 106.7009], 12);
+      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+        { attribution: "© OpenStreetMap" }).addTo(pinMap);
+      pinMap.on("click", (e) => {
+        coords = { lat: e.latlng.lat, lng: e.latlng.lng, source: "manual" };
+        if (pinMarker) pinMarker.setLatLng(e.latlng);
+        else pinMarker = L.marker(e.latlng).addTo(pinMap);
+        document.getElementById("gpsBox").innerHTML =
+          `<span class="gps-ok">📌 Đã ghim tay: ${coords.lat.toFixed(6)}, ${coords.lng.toFixed(6)}</span>`;
+        refreshSubmit();
+      });
+      setTimeout(() => pinMap.invalidateSize(), 200);
+    }
+
+    // ---- Gửi báo cáo ----
+    async function submitReport() {
+      if (!imageBase64 || !coords) return;
+      const btn = document.getElementById("submitBtn");
+      btn.disabled = true; btn.textContent = "⏳ Đang phân tích…";
+      showMsg("");
+      try {
+        const data = await apiSend("/report", "POST", {
+          image: imageBase64,
+          latitude: coords.lat,
+          longitude: coords.lng,
+          reporter_role: getRole(),
+        });
+        showResult(data);
+      } catch (err) {
+        showMsg("Gửi thất bại: " + err.message + " (kiểm tra backend có đang chạy không).");
+      } finally {
+        btn.disabled = false; btn.textContent = "📨 Gửi báo cáo";
+      }
+    }
+
+    // ---- Hiển thị kết quả ----
+    function showResult(d) {
+      document.getElementById("resultCard").classList.remove("hidden");
+      document.getElementById("resultImg").src = d.image_annotated;
+      document.getElementById("rFloat").textContent = d.n_floating_trash;
+      document.getElementById("rPile").textContent = d.n_trash_pile;
+      const box = document.getElementById("clogResult");
+      if (d.has_drain && d.clog_level) {
+        const c = CLOG_LABEL[d.clog_level];
+        let advice = d.clog_level === "clear"
+          ? "Cống thông thoáng."
+          : "⚠️ Khu vực này nên được dọn sớm.";
+        box.innerHTML =
+          `<p>Miệng cống: <span class="badge ${c.cls}">${c.text}</span></p>
+           <p>Rác che khoảng <b>${d.coverage_pct}%</b> miệng cống. ${advice}</p>`;
+      } else {
+        box.innerHTML = `<p class="hint">Ảnh không thấy miệng cống — chỉ ghi nhận mật độ rác.</p>`;
+      }
+      document.getElementById("mockNote").textContent = d.mock
+        ? "(Đang chạy CHẾ ĐỘ MOCK — kết quả mô phỏng vì chưa nạp model thật.)"
+        : "";
+      document.getElementById("resultCard").scrollIntoView({ behavior: "smooth" });
+    }
+
+    function showMsg(m) { document.getElementById("msg").textContent = m; }
+
+    // Tự động thử lấy GPS khi mở trang
+    requestGps();
+  </script>
+</body>
+</html>
